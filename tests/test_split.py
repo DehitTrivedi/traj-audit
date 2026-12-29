@@ -1,5 +1,3 @@
-import hashlib
-
 from traj_audit.split import SEEN_TASKS, split_of
 
 
@@ -14,5 +12,8 @@ def test_split_is_about_30_percent_tuning():
 
 
 def test_split_never_changes():
-    expected = int(hashlib.sha256(b"org__repo-1").hexdigest(), 16) % 100 < 30
-    assert (split_of("org__repo-1") == "tuning") == expected
+    # Buckets at the edges: 0 and 29 are tuning, 30 and 99 are heldout.
+    assert split_of("org__repo-148") == "tuning"
+    assert split_of("org__repo-25") == "tuning"
+    assert split_of("org__repo-162") == "heldout"
+    assert split_of("org__repo-284") == "heldout"
