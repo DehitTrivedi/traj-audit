@@ -4,8 +4,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from traj_audit.io import write_runs
+from traj_audit.io import BadLine, read_runs, write_runs
 from traj_audit.loaders import nebius
+from traj_audit.render import clean, render_run
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,6 +19,12 @@ def main(argv: list[str] | None = None) -> int:
     convert.add_argument("--out", required=True, type=Path)
     convert.add_argument("--split", choices=["tuning", "heldout", "all"], default="all")
     convert.set_defaults(run=_convert)
+
+    show = commands.add_parser("show", help="print one run as readable text")
+    show.add_argument("runs", type=Path)
+    show.add_argument("run_id")
+    show.add_argument("--full", action="store_true", help="cut nothing")
+    show.set_defaults(run=_show)
 
     args = parser.parse_args(argv)
     try:
@@ -39,3 +46,15 @@ def _convert(args: argparse.Namespace) -> None:
     finally:
         part.unlink(missing_ok=True)
     print(count)
+
+
+def _show(args: argparse.Namespace) -> None:
+    for item in read_runs(args.runs):
+        if isinstance(item, BadLine):
+            warning = f"skipped line {item.line}: {item.error}"
+            print(f"traj-audit: {clean(warning)}", file=sys.stderr)
+        elif item.run_id == args.run_id:
+            limit = {"max_chars": sys.maxsize} if args.full else {}
+            print(render_run(item, **limit))
+            return
+    raise ValueError(f"{args.runs}: no run with ID {clean(args.run_id)}")

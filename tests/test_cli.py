@@ -1,9 +1,10 @@
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from helpers import make_run
 
 from traj_audit.cli import main
-from traj_audit.io import read_runs
+from traj_audit.io import read_runs, write_runs
 from traj_audit.split import split_of
 
 TUNING_TASK = "PlasmaPy__PlasmaPy-138"  # in SEEN_TASKS
@@ -139,3 +140,52 @@ def test_read_error_part_way_names_the_file(tmp_path, capsys, monkeypatch):
     assert code == 2
     assert f"{source}: page is damaged" in capsys.readouterr().err
     assert not out.exists()
+
+
+def write_runs_file(folder, *runs):
+    path = folder / "runs.jsonl"
+    write_runs(runs, path)
+    return path
+
+
+def test_show_prints_the_asked_run(tmp_path, capsys):
+    path = write_runs_file(
+        tmp_path,
+        make_run(("first-action", "out"), run_id="a"),
+        make_run(("second-action", "out"), run_id="b"),
+    )
+    assert main(["show", str(path), "b"]) == 0
+    out = capsys.readouterr().out
+    assert "second-action" in out and "first-action" not in out
+
+
+def test_show_unknown_run_id_is_bad_input(tmp_path, capsys):
+    path = write_runs_file(tmp_path, make_run())
+    assert main(["show", str(path), "nope"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "nope" in captured.err
+
+
+def test_show_missing_file_is_bad_input(tmp_path, capsys):
+    assert main(["show", str(tmp_path / "none.jsonl"), "r1"]) == 2
+    assert "none.jsonl" in capsys.readouterr().err
+
+
+def test_show_full_cuts_nothing(tmp_path, capsys):
+    path = write_runs_file(tmp_path, make_run(("cat f", "x" * 2000)))
+    assert main(["show", str(path), "r1"]) == 0
+    assert "[500 characters cut]" in capsys.readouterr().out
+    assert main(["show", str(path), "r1", "--full"]) == 0
+    out = capsys.readouterr().out
+    assert "x" * 2000 in out and "characters cut" not in out
+
+
+def test_show_warns_about_a_bad_line_and_stops_at_the_first_match(tmp_path, capsys):
+    path = write_runs_file(tmp_path, make_run())
+    good = path.read_text()
+    path.write_text('{"\\u001b": 1}\n' + good + "not json\n")
+    assert main(["show", str(path), "r1"]) == 0
+    err = capsys.readouterr().err
+    assert "line 1" in err and "line 3" not in err
+    assert "\x1b" not in err
