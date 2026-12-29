@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from traj_audit.model import Run, Step
@@ -56,6 +57,8 @@ def _clean_observation(text: str) -> str:
 def row_to_run(row: dict, shard: int, row_number: int) -> Run:
     """Turn one dataset row into a Run."""
     messages = row["trajectory"]
+    if not isinstance(messages, list):  # "" would otherwise give a run with no steps
+        raise TypeError("trajectory is not a list")
     steps = []
     for position, message in enumerate(messages):
         if message["role"] != "ai":
@@ -103,13 +106,34 @@ def open_shard(path: Path) -> tuple[pq.ParquetFile, int]:
     return file, int(name[1])
 
 
+def _read_rows(file: pq.ParquetFile, path: Path) -> Iterator[dict]:
+    """Yield every row of a shard. A read error becomes a ValueError naming it."""
+    batches = file.iter_batches(batch_size=50, columns=COLUMNS)
+    while True:
+        try:
+            batch = next(batches, None)
+            rows = None if batch is None else batch.to_pylist()
+        except (OSError, ValueError, pa.ArrowException) as error:
+            raise ValueError(f"{path}: {error}") from error
+        if rows is None:
+            return
+        yield from rows
+
+
 def load(paths: list[Path], split: str = "all") -> Iterator[Run]:
-    """Yield the runs of each shard, keeping only the asked split."""
+    """Yield the runs of each shard, keeping only the asked split.
+
+    Raises OSError or ValueError, naming the file, on bad input.
+    """
     for path in paths:
         file, shard = open_shard(path)
-        row_number = 0  # counts every row, so a run id does not depend on the split
-        for batch in file.iter_batches(batch_size=50, columns=COLUMNS):
-            for row in batch.to_pylist():
-                if split == "all" or split_of(row["instance_id"]) == split:
-                    yield row_to_run(row, shard, row_number)
-                row_number += 1
+        # Every row is numbered, so a run id does not depend on the split.
+        for row_number, row in enumerate(_read_rows(file, path)):
+            try:
+                if split != "all" and split_of(row["instance_id"]) != split:
+                    continue
+                run = row_to_run(row, shard, row_number)
+            # What a null or a wrongly typed value raises.
+            except (TypeError, KeyError, AttributeError) as error:
+                raise ValueError(f"{path}: row {row_number}: {error!r}") from error
+            yield run

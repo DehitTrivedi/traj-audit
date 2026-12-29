@@ -1,5 +1,6 @@
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from traj_audit.cli import main
 from traj_audit.io import read_runs
@@ -86,4 +87,55 @@ def test_missing_column_is_bad_input(tmp_path, capsys):
     code, out = convert(tmp_path, source)
     assert code == 2
     assert "trajectory" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        {"trajectory": None},
+        {"instance_id": None},
+        {"trajectory": [{"role": "ai", "text": None}]},
+        {"trajectory": [{"role": "ai", "text": "x"}, {"role": "user", "text": None}]},
+    ],
+    ids=["null trajectory", "null instance_id", "null ai text", "null user text"],
+)
+def test_malformed_row_is_bad_input(tmp_path, capsys, bad_value):
+    source = write_shard(tmp_path, [TUNING_TASK, TUNING_TASK])
+    good, bad = pq.read_table(source).to_pylist()
+    pq.write_table(pa.Table.from_pylist([good, bad | bad_value]), source)
+
+    code, out = convert(tmp_path, source)
+
+    assert code == 2
+    assert f"{source}: row 1: " in capsys.readouterr().err
+    assert not out.exists()
+    assert not out.with_name("o.jsonl.part").exists()
+
+
+def test_trajectory_column_of_wrong_type_is_bad_input(tmp_path, capsys):
+    # An empty string has no messages, so it could pass for a run with no steps.
+    source = write_shard(tmp_path, [TUNING_TASK])
+    rows = [row | {"trajectory": ""} for row in pq.read_table(source).to_pylist()]
+    pq.write_table(pa.Table.from_pylist(rows), source)
+
+    code, out = convert(tmp_path, source)
+
+    assert code == 2
+    assert f"{source}: row 0: " in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_read_error_part_way_names_the_file(tmp_path, capsys, monkeypatch):
+    source = write_shard(tmp_path, [TUNING_TASK])
+
+    def broken_batches(self, **kwargs):
+        raise OSError("page is damaged")
+        yield
+
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", broken_batches)
+    code, out = convert(tmp_path, source)
+
+    assert code == 2
+    assert f"{source}: page is damaged" in capsys.readouterr().err
     assert not out.exists()
