@@ -1,13 +1,14 @@
 """Turn a run into text that is safe to print in a terminal and easy to read."""
 
 import re
-import sys
 
 from traj_audit.model import Run
 
 # Control characters except "\n" and "\t", the characters that reorder text on
 # screen, and lone surrogates, which cannot be printed at all.
 UNSAFE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+DEFAULT_MAX_CHARS = 1500
 
 
 def clean(text: str) -> str:
@@ -47,7 +48,7 @@ def _block(name: str, text: str | None, max_chars: int, empty: str = "(empty)") 
     return f"{name}:\n    {_indent(shown)}"
 
 
-def render_run(run: Run, max_chars: int = 1500) -> str:
+def render_run(run: Run, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """The whole run as text. `max_chars` limits each text block on its own.
 
     The recorded outcome comes last, so the reader forms a view before seeing it.
@@ -62,7 +63,7 @@ def render_run(run: Run, max_chars: int = 1500) -> str:
     ]
     for step in run.steps or ():
         parts += [
-            f"\n=== Step {step.index} ===",
+            f"\n=== Step {clean(str(step.index))} ===",
             _block("Reasoning", step.reasoning, max_chars),
             _block("Action", step.action, max_chars),
             _block("Observation", step.observation, max_chars, empty="(empty output)"),

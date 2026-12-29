@@ -7,6 +7,31 @@ from pathlib import Path
 
 from traj_audit.model import Run, Step
 
+NULL = type(None)
+
+# The JSON value types that each field may have.
+RUN_TYPES = {
+    "run_id": (str,),
+    "source": (str,),
+    "task_id": (str,),
+    "category": (str, NULL),
+    "model": (str, NULL),
+    "final_message": (str, NULL),
+    "final_patch": (str, NULL),
+    "recorded_outcome": (str, NULL),
+    "eval_log": (str, NULL),
+    "exit_status": (str, NULL),
+    "duration_seconds": (int, float, NULL),
+    "token_count": (int, NULL),
+}
+STEP_TYPES = {
+    "index": (int,),
+    "reasoning": (str, NULL),
+    "action": (str, NULL),
+    "observation": (str, NULL),
+    "exit_code": (int, NULL),
+}
+
 
 @dataclass(frozen=True)
 class BadLine:
@@ -36,15 +61,24 @@ def read_runs(path: Path) -> Iterator[Run | BadLine]:
                 continue
             try:
                 yield _to_run(json.loads(line.decode("utf-8")))
-            except (ValueError, TypeError) as error:
+            # RecursionError is what very deeply nested JSON raises.
+            except (ValueError, TypeError, RecursionError) as error:
                 yield BadLine(number, str(error))
+
+
+def _check_types(record: Run | Step, types: dict[str, tuple[type, ...]]) -> None:
+    for name, allowed in types.items():
+        # type() and not isinstance(), which would accept true and false as int.
+        if type(getattr(record, name)) not in allowed:
+            raise TypeError(f"{name} has the wrong type")
 
 
 def _to_run(data: object) -> Run:
     """Build a Run from parsed JSON.
 
-    The dataclasses raise TypeError for a missing or unknown field. Lists are
-    checked here because tuple() would also accept a string or an object.
+    The dataclasses raise TypeError for a missing or unknown field but accept
+    any value, so the types are checked here. Lists are checked before tuple(),
+    which would also accept a string or an object.
     """
     if not isinstance(data, dict):
         raise TypeError("line is not a JSON object")
@@ -58,4 +92,13 @@ def _to_run(data: object) -> Run:
             data[name] = tuple(Step(**step) for step in value)
         else:
             data[name] = tuple(value)
-    return Run(**data)
+    run = Run(**data)
+    _check_types(run, RUN_TYPES)
+    for step in run.steps or ():
+        _check_types(step, STEP_TYPES)
+    if run.recorded_outcome not in ("pass", "fail", None):
+        raise ValueError('recorded_outcome is not "pass", "fail" or null')
+    for name in ("reference_files", "reference_test_files"):
+        if any(type(item) is not str for item in getattr(run, name) or ()):
+            raise TypeError(f"{name} has an item that is not a string")
+    return run

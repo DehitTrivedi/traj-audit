@@ -81,3 +81,9 @@ def test_text_from_the_run_cannot_pass_for_a_heading():
 def test_render_handles_a_run_without_steps():
     text = render_run(make_run(steps=None))
     assert "Steps: (not recorded)" in text
+
+
+def test_render_cleans_the_step_index_too():
+    # read_runs rejects such an index. This covers runs built in other ways.
+    text = render_run(make_run(steps=(Step("\x1b", None, None, None),)))
+    assert "\x1b" not in text

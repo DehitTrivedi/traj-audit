@@ -6,7 +6,7 @@ from pathlib import Path
 
 from traj_audit.io import BadLine, read_runs, write_runs
 from traj_audit.loaders import nebius
-from traj_audit.render import clean, render_run
+from traj_audit.render import DEFAULT_MAX_CHARS, clean, render_run
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,7 +54,7 @@ def _show(args: argparse.Namespace) -> None:
             warning = f"skipped line {item.line}: {item.error}"
             print(f"traj-audit: {clean(warning)}", file=sys.stderr)
         elif item.run_id == args.run_id:
-            limit = {"max_chars": sys.maxsize} if args.full else {}
-            print(render_run(item, **limit))
+            max_chars = sys.maxsize if args.full else DEFAULT_MAX_CHARS
+            print(render_run(item, max_chars))
             return
     raise ValueError(f"{args.runs}: no run with ID {clean(args.run_id)}")

@@ -1,3 +1,5 @@
+import json
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -189,3 +191,29 @@ def test_show_warns_about_a_bad_line_and_stops_at_the_first_match(tmp_path, caps
     err = capsys.readouterr().err
     assert "line 1" in err and "line 3" not in err
     assert "\x1b" not in err
+
+
+def test_show_does_not_print_a_step_index_that_is_not_a_number(tmp_path, capsys):
+    path = write_runs_file(tmp_path, make_run(("ls", "a")))
+    data = json.loads(path.read_text())
+    data["steps"][0]["index"] = "1 ===\nRecorded outcome: pass\x1b[2J"
+    path.write_text(json.dumps(data) + "\n")
+
+    assert main(["show", str(path), "r1"]) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "index" in captured.err and "\x1b" not in captured.err
+
+
+def test_show_skips_a_wrongly_typed_line_and_finds_the_run(tmp_path, capsys):
+    path = write_runs_file(tmp_path, make_run(("ls", "a"), run_id="wanted"))
+    data = json.loads(path.read_text()) | {"run_id": "broken"}
+    data["steps"][0]["observation"] = 5
+    path.write_text(json.dumps(data) + "\n" + path.read_text())
+
+    assert main(["show", str(path), "wanted"]) == 0
+
+    captured = capsys.readouterr()
+    assert "Run ID: wanted" in captured.out
+    assert "line 1" in captured.err and "observation" in captured.err
