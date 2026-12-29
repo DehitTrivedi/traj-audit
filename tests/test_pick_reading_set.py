@@ -1,6 +1,6 @@
 import pytest
 from helpers import make_run
-from pick_reading_set import main
+from pick_reading_set import main, read_facts
 
 from traj_audit.io import write_runs
 from traj_audit.split import split_of
@@ -60,17 +60,18 @@ def test_picks_twenty_different_tasks(tmp_path, capsys):
     assert len({by_id[i].task_id for i in ids}) == 20
 
 
-def test_skips_runs_it_must_not_pick(tmp_path, capsys):
+def test_skips_runs_it_must_not_pick(tmp_path):
     heldout = "org__repo-162"
     assert split_of(heldout) == "heldout"
+    good = made_up_runs(2)
     skipped = [
         make_run(("ls", ""), run_id="heldout", task_id=heldout, recorded_outcome="pass"),
         make_run(("ls", ""), run_id="no-outcome", task_id=TUNING_TASKS[50]),
         make_run(run_id="no-steps", steps=None, recorded_outcome="pass"),
     ]
-    code, ids, _ = pick(tmp_path, capsys, made_up_runs(40) + skipped)
-    assert code == 0
-    assert not {"heldout", "no-outcome", "no-steps"} & set(ids)
+    path = tmp_path / "runs.jsonl"
+    write_runs(good + skipped, path)
+    assert [fact.run_id for fact in read_facts(path)] == ["r0", "r1"]
 
 
 def test_too_few_tasks_is_bad_input(tmp_path, capsys):
